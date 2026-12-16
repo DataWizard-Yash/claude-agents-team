@@ -38,6 +38,7 @@ Copy `CLAUDE.md` and `.claude/` into any project (or work in this folder), then 
 
 The main session becomes the **orchestrator**. It runs each agent in order, runs the reviewer after
 each stage, loops back on `changes-requested` (max 2 times), runs backend and frontend in parallel,
+routes `bugs-found` reports from integration or the tester back to their owners (max 2 loops),
 and stops to ask you whenever an agent is `blocked` or needs input.
 
 ### Option B: agent-teams mode (agents message each other directly)
@@ -60,7 +61,8 @@ experimental and cost more, because every teammate is a full session.
 `handoffs/<feature>/<NN>-<agent>.md` with fixed frontmatter (`from`, `to`, `feature`, `stage`,
 `status`, `inputs`) and fixed sections (Summary, Deliverables, Decisions, Open Questions, Acceptance
 Checks, plus role-specific ones such as `## API Contract`). The next agent reads only the files
-addressed to it.
+addressed to it. The human's request is saved word for word as `00-request.md`, so the PM and its
+reviewer work from the original words rather than chat memory.
 
 This is enforced, not just requested: `.claude/hooks/validate_handoff.py` runs after every Write/Edit.
 If a handoff is malformed (missing section, invalid status, wrong file name), the hook exits with
@@ -75,8 +77,9 @@ python .claude/hooks/validate_handoff.py handoffs/<feature>/*.md
 
 After every handoff, the `reviewer` agent (a fresh context, on Opus) scores it against
 `evals/rubrics/<agent>.md`, verifies its claims (it actually re-runs the tests), and writes
-`review-<NN>-<agent>.md` with `verdict: approve | changes-requested`.
-Pass bar: every criterion >= 3 and average >= 3.5. No agent reviews its own work.
+`review-<NN>-<agent>.md` with `verdict: approve | changes-requested` (later rounds: `-r2`, `-r3`).
+Pass bar: every criterion >= 3 and average >= 3.5 (criteria that cannot apply are scored N/A and left out).
+Lead-developer integration (stage 05) uses its own rubric, `lead-developer-integration.md`. No agent reviews its own work.
 
 ## 4. How each agent is evaluated (offline evals)
 
@@ -98,7 +101,8 @@ Each case runs one agent **alone**, in a throwaway copy of the project, on fixed
 
 Trap and calibration cases matter most:
 - **PM trap**: a vague request ("make it faster and better"). A good PM asks instead of inventing numbers.
-- **Tester**: the implementation has one planted bug. The tester must find it and set `status: blocked`.
+- **Tester**: one implementation has a planted bug (the tester must find it and set `status: bugs-found`);
+  the same implementation with the bug fixed must get `status: done`, so a tester that always cries bug fails.
 - **Reviewer calibration**: a known-bad design must get `changes-requested`, and a known-good one must get `approve`.
 
 Results go to `evals/results/<timestamp>.md/.json`. Failed workspaces are kept (path printed) so you can see what the agent did.

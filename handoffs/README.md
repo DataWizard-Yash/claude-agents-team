@@ -4,8 +4,10 @@ Agents communicate only through files here. One folder per feature:
 
 ```
 handoffs/user-login/
+  00-request.md                     the human's request, verbatim (not validated)
   01-product-manager.md
   review-01-product-manager.md
+  review-01-product-manager-r2.md   second review round, if any
   02-solutions-architect.md
   review-02-solutions-architect.md
   03-lead-developer.md

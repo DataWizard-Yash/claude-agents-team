@@ -71,6 +71,7 @@ def load_case(path):
         "must_include": as_list("must_include"),
         "must_not_include": as_list("must_not_include"),
         "min_score": float(fm.get("min_score", 3.5)),
+        "rubric": fm.get("rubric", fm["agent"]),  # e.g. lead-developer-integration for stage 05
         "task": body.strip(),
     }
 
@@ -174,7 +175,7 @@ def run_agent(case, ws, agent, timeout):
 
 
 def judge(case, ws, handoff_text, hidden_result, judge_model, timeout):
-    rubric = (EVALS / "rubrics" / f"{case['agent']}.md").read_text(encoding="utf-8")
+    rubric = (EVALS / "rubrics" / f"{case['rubric']}.md").read_text(encoding="utf-8")
     inputs = "".join(
         f"\n--- {Path(r).name} ---\n{(EVALS / r).read_text(encoding='utf-8')}" for r in case["inputs"])
     is_coder = case["agent"] in {"backend-developer", "frontend-developer", "tester", "lead-developer"}
@@ -186,7 +187,8 @@ def judge(case, ws, handoff_text, hidden_result, judge_model, timeout):
     )
     instruction = (
         "# YOUR JOB\nYou are a strict, fair evaluator. Grade the AGENT'S HANDOFF (and files) below using ONLY "
-        "the rubric below. Score each rubric criterion 1-5 with one line of evidence. Do not use tools. "
+        "the rubric below. Score each rubric criterion 1-5 with one line of evidence. If a criterion cannot "
+        'apply to the work in scope, use "N/A" as its score and give the reason as evidence. Do not use tools. '
         'Reply with ONLY this JSON: {"scores": [{"criterion": "...", "score": 1, "evidence": "..."}], '
         '"summary": "one sentence"}\n\n'
     )
@@ -196,7 +198,16 @@ def judge(case, ws, handoff_text, hidden_result, judge_model, timeout):
     data = extract_json(text)
     if not data or not data.get("scores"):
         return {"ok": False, "error": "judge returned no parsable JSON", "raw": text[:500], **meta}
-    scores = [int(s.get("score", 0)) for s in data["scores"]]
+    scores = []
+    for s in data["scores"]:
+        if str(s.get("score", "")).strip().upper() in {"N/A", "NA"}:
+            continue  # criterion does not apply to this case; left out of the average
+        try:
+            scores.append(int(s.get("score", 0)))
+        except (TypeError, ValueError):
+            scores.append(0)
+    if not scores:
+        return {"ok": False, "error": "judge scored every criterion N/A", "raw": text[:500], **meta}
     avg = round(sum(scores) / len(scores), 2)
     ok = avg >= case["min_score"] and min(scores) >= 3
     return {"ok": ok, "average": avg, "min": min(scores), "scores": data["scores"],

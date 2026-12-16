@@ -19,7 +19,11 @@ from pathlib import Path
 # ---- Protocol definition ----------------------------------------------------
 
 REQUIRED_FIELDS = ["from", "to", "feature", "stage", "status"]
-VALID_STATUS = {"done", "blocked", "needs-input"}
+VALID_STATUS = {"done", "bugs-found", "blocked", "needs-input"}
+# Only these (author, stage) pairs may report defects for other agents to fix.
+BUGS_FOUND_ALLOWED = {("tester", "06"), ("lead-developer", "05")}
+# Files in handoffs/ that are not handoffs (no frontmatter, never validated).
+NON_HANDOFF_FILES = {"README.md", "00-request.md"}
 VALID_AGENTS = {
     "product-manager", "solutions-architect", "lead-developer",
     "backend-developer", "frontend-developer", "tester", "reviewer",
@@ -141,6 +145,17 @@ def validate_text(text, filename=None):
         if author == "lead-developer":
             required += LEAD_DEV_MODE_SECTIONS.get(stage, [])
 
+    if status == "bugs-found":
+        if (author, stage) not in BUGS_FOUND_ALLOWED:
+            errors.append("'status: bugs-found' is only for the tester (stage 06) and lead-developer "
+                          "integration (stage 05). Use 'needs-input' or 'blocked' instead.")
+        if "Bugs" not in required:
+            required.append("Bugs")
+        bugs = sections.get("Bugs", "")
+        if bugs and bugs.strip().lower().rstrip(".") == "none":
+            errors.append("'status: bugs-found' but '## Bugs' says None. List each bug with its owner, "
+                          "or use 'status: done'.")
+
     for sec in required:
         if sec not in sections:
             errors.append(f"Missing section '## {sec}'.")
@@ -150,6 +165,13 @@ def validate_text(text, filename=None):
     checks = sections.get("Acceptance Checks")
     if checks and author != "reviewer" and not re.search(r"^\s*- \[[ xX]\]", checks, re.M):
         errors.append("'## Acceptance Checks' must be a checklist using '- [ ]' items.")
+
+    # Stable IDs, so later stages can trace work back to requirements (CLAUDE.md rule 6).
+    if author == "product-manager":
+        if sections.get("User Stories") and not re.search(r"\bUS\d+\b", sections["User Stories"]):
+            errors.append("'## User Stories' must number each story: US1, US2, ...")
+        if sections.get("Acceptance Criteria") and not re.search(r"\bAC\d+\b", sections["Acceptance Criteria"]):
+            errors.append("'## Acceptance Criteria' must number each criterion: AC1, AC2, ...")
 
     # The file name must match the frontmatter, so agents can find each other's files.
     if filename and author and re.fullmatch(r"\d{2}", stage):
@@ -164,7 +186,7 @@ def validate_text(text, filename=None):
 def is_handoff_path(path_str):
     p = path_str.replace("\\", "/")
     return "/handoffs/" in f"/{p}" and p.endswith(".md") and "/handoffs/schema/" not in p \
-        and not p.endswith("/README.md")
+        and p.rsplit("/", 1)[-1] not in NON_HANDOFF_FILES
 
 # ---- Entry points ------------------------------------------------------------
 
